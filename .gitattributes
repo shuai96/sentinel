@@ -1,0 +1,12 @@
+# 全仓库统一 LF 换行符，避免 Windows/Linux 之间出现行尾差异
+# text=auto 让 Git 自动识别文本文件，eol=lf 确保工作区检出为 LF
+* text=auto eol=lf
+
+# 明确声明常见文本类型（即使 auto 判断失效也保持 LF）
+*.java   text eol=lf
+*.xml    text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.md     text eol=lf
+*.properties text eol=lf
+*.imports text eol=lf
