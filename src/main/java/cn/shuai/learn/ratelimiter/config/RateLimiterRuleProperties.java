@@ -8,6 +8,9 @@ import jakarta.validation.constraints.NotNull;
  * <p>
  * 字段上限、规则 ID 格式、LOCAL/REDIS 差异等跨字段约束由
  * {@link cn.shuai.learn.ratelimiter.validation.RateLimiterPropertiesValidator} 负责。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterRuleProperties {
 

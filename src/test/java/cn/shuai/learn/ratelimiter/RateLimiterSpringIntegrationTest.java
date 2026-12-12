@@ -13,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Spring 集成测试：规则 ID 作为 Bean 名按名注入、多规则隔离、Registry 同实例、逻辑停用。
  */
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 @SpringBootTest(classes = TestApplication.class)
 class RateLimiterSpringIntegrationTest {
 

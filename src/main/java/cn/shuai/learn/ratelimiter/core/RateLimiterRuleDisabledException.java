@@ -5,6 +5,9 @@ package cn.shuai.learn.ratelimiter.core;
  * <p>
  * 第一版不支持物理删除 Spring Bean，停用后 Bean 保留到应用重启，
  * 后续调用统一抛出该异常。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterRuleDisabledException extends RuntimeException {
 

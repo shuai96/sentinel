@@ -11,6 +11,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 降级装饰器测试：三种策略 + 故障信息透传。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 class RedisFallbackRateLimiterTest {
 

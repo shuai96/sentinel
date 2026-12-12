@@ -6,6 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 class SubjectKeyTest {
 
     @Test

@@ -17,6 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(classes = TestApplication.class,
         properties = "user-rate-limiter.monitoring.enabled=false")
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 class RateLimiterMonitoringDisabledTest {
 
     @Resource(name = "sms-rule")

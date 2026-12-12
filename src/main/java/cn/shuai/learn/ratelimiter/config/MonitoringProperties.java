@@ -2,6 +2,9 @@ package cn.shuai.learn.ratelimiter.config;
 
 /**
  * 可观测性配置。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class MonitoringProperties {
 

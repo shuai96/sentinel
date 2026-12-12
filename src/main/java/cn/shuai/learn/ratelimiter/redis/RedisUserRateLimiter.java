@@ -19,6 +19,9 @@ import java.util.UUID;
  * 锁定状态单独使用一个带 TTL 的 Key。请求 Key 与锁定 Key 使用相同的
  * {@code {subject:digest}} Hash Tag，保证在 Redis Cluster 中落在同一个 Slot，
  * 从而可以在一个 Lua 脚本内原子操作。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RedisUserRateLimiter implements RateLimiter {
 

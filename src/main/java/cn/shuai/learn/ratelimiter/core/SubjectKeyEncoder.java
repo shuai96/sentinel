@@ -18,6 +18,9 @@ import java.util.HexFormat;
  *     <li>密钥至少 32 字节，所有实例必须一致；</li>
  *     <li>密钥不能动态刷新，否则 Redis Key 会整体漂移。</li>
  * </ul>
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public final class SubjectKeyEncoder {
 

@@ -10,6 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * 内置 Micrometer 监听器测试：指标标签、降级错误透传、Meter 缓存复用。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 class MicrometerRateLimiterListenerTest {
 

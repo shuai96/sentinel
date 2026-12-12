@@ -7,6 +7,9 @@ import cn.shuai.learn.ratelimiter.core.RateLimiterType;
  * <p>
  * 降级异常不会走该事件，而是通过 {@link RateLimiterEvent#getDegradationErrorType()}
  * 传递。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterErrorEvent {
 

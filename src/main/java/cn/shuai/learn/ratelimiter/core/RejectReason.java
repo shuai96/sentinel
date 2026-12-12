@@ -5,6 +5,9 @@ package cn.shuai.learn.ratelimiter.core;
  * <p>
  * 规则停用不使用枚举表达，而是抛出独立的
  * {@link RateLimiterRuleDisabledException}。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public enum RejectReason {
 

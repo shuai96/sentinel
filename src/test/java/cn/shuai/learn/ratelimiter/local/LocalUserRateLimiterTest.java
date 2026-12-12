@@ -16,6 +16,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * LOCAL 限流器测试：算法语义、窗口边界、锁定、回收、并发。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 class LocalUserRateLimiterTest {
 

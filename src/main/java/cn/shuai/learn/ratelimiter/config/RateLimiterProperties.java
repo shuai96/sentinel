@@ -15,6 +15,11 @@ import java.util.Map;
  * 该对象由 {@link RateLimiterBeanRegistrar} 统一绑定并校验，容器中只会存在
  * 这一份实例，避免注册器和 @ConfigurationProperties 各自绑定一份。
  */
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 @ConfigurationProperties(prefix = "user-rate-limiter")
 public class RateLimiterProperties {
 

@@ -30,6 +30,9 @@ import java.util.stream.Collectors;
  * 注册器不写 LOCAL / REDIS 的创建细节，具体组装交给 {@link RateLimiterFactory}。
  * Executor 通过实例供应器延迟创建，确保创建时 RedisTemplate、Listener 等 Bean
  * 已经可用。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterBeanRegistrar
         implements BeanDefinitionRegistryPostProcessor, EnvironmentAware, BeanFactoryAware {

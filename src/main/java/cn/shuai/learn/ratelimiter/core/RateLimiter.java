@@ -5,6 +5,9 @@ package cn.shuai.learn.ratelimiter.core;
  * <p>
  * 职责只有一件事：根据主体执行限流并返回结果。
  * 不负责日志、监控、降级、Bean 注册和 Listener 调用。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public interface RateLimiter {
 

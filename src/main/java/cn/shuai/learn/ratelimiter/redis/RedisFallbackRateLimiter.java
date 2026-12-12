@@ -11,6 +11,9 @@ import cn.shuai.learn.ratelimiter.core.SubjectKey;
  * 只捕获 {@link RateLimitInfrastructureException}，把降级逻辑与 Redis Lua、
  * LOCAL 算法彻底分开。本地降级器由本类私有持有，不注册为 Spring Bean，
  * 也不进入 Registry。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RedisFallbackRateLimiter implements RateLimiter {
 

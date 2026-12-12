@@ -21,6 +21,9 @@ import java.util.List;
  * <p>
  * 只负责组装底层实现：LOCAL 直接创建本地限流器；REDIS 创建 Redis 限流器并按
  * 配置包裹降级装饰器。本地降级器由装饰器私有持有，不对外暴露。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterFactory {
 

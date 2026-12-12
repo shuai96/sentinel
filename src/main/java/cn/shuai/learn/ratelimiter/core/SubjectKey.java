@@ -14,6 +14,9 @@ import java.util.regex.Pattern;
  * <p>
  * 规范化原则：调用方必须按明确格式传入，组件不做“猜测式”修正。
  * IP 的 IPv6 地址需要调用方预先完成标准化。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public final class SubjectKey {
 

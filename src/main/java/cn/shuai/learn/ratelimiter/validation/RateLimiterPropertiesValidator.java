@@ -19,6 +19,9 @@ import java.util.regex.Pattern;
  * <p>
  * 字段级约束由 Bean Validation 完成，这里负责规则 ID 格式、时间上限、
  * LOCAL/REDIS 差异、HMAC 密钥、Redis Key 前缀等约束。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterPropertiesValidator {
 

@@ -5,6 +5,9 @@ package cn.shuai.learn.ratelimiter.monitoring;
  * <p>
  * 只由 {@link cn.shuai.learn.ratelimiter.core.RateLimitExecutor} 调用。
  * 实现类抛出的运行时异常会被隔离，不会影响限流结果。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public interface RateLimiterListener {
 

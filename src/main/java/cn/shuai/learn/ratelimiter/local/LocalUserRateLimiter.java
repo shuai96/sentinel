@@ -29,6 +29,9 @@ import java.util.function.LongSupplier;
  * </ul>
  * <p>
  * 注意：这是单 JVM 本地限流器，多实例部署时各实例的限流状态相互独立。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class LocalUserRateLimiter implements RateLimiter {
 

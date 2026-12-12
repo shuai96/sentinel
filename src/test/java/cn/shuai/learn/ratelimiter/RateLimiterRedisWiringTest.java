@@ -14,6 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  */
 @SpringBootTest(classes = TestApplication.class,
         properties = "user-rate-limiter.type=REDIS")
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 class RateLimiterRedisWiringTest {
 
     @Resource(name = "sms-rule")

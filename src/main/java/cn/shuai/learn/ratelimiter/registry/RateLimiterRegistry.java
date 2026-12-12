@@ -12,6 +12,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 与 Spring Bean 引用同一个 Executor 实例，不重复创建。规则停用只做逻辑停用，
  * 不支持物理删除 Bean。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterRegistry {
 

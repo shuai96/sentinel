@@ -18,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Executor 横切能力测试：事件分发、Listener 异常隔离、规则停用、降级信息传递。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 class RateLimitExecutorTest {
 

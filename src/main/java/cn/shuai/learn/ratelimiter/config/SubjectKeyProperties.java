@@ -6,6 +6,9 @@ import jakarta.validation.constraints.NotBlank;
  * Redis 主体 Key 编码配置。
  * <p>
  * 第一版只支持 HMAC-SHA256，且密钥不支持动态刷新。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class SubjectKeyProperties {
 

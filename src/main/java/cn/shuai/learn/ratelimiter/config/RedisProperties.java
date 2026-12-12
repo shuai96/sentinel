@@ -8,6 +8,9 @@ import jakarta.validation.constraints.NotNull;
 
 /**
  * Redis 限流相关配置。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RedisProperties {
 

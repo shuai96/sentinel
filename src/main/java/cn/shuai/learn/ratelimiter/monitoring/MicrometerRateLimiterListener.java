@@ -18,6 +18,9 @@ import java.util.concurrent.TimeUnit;
  * 限流是高频路径：Meter 一旦按标签组合创建就不会变化，这里做一层本地缓存，
  * 避免每次请求都重新构造 Tag 数组并走 MeterRegistry 查找。标签组合有限且
  * 固定（rule × type × result × degraded × reason），缓存规模可控。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class MicrometerRateLimiterListener implements RateLimiterListener {
 

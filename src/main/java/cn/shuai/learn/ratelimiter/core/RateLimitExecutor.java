@@ -19,6 +19,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>
  * 注意：Redis 降级捕获的异常不会进入本类的 catch 分支，降级故障信息
  * 通过 {@link RateLimitResult#getDegradationErrorType()} 传递。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimitExecutor {
 

@@ -2,6 +2,9 @@ package cn.shuai.learn.ratelimiter.redis;
 
 /**
  * Redis 故障时的降级策略。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public enum RedisFallbackStrategy {
 

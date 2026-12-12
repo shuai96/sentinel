@@ -6,6 +6,9 @@ import java.util.Objects;
  * 一次限流判断的结果。
  * <p>
  * 不可变对象：业务只能读取，不能修改限流决策。所有实例统一通过静态工厂创建。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public final class RateLimitResult {
 

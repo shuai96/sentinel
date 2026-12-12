@@ -15,6 +15,11 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
+ */
 class RateLimiterPropertiesValidatorTest {
 
     private final RateLimiterPropertiesValidator validator = new RateLimiterPropertiesValidator();

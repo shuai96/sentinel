@@ -8,6 +8,9 @@ import cn.shuai.learn.ratelimiter.core.RejectReason;
  * <p>
  * 只携带规则、类型、结果等低基数信息，禁止放入 userId、手机号、IP 等原始主体，
  * 也不允许把高基数字段作为 Micrometer 标签。
+ * @author shuai96@126.com
+ * @version 1.0
+ * @since 2026-12-13
  */
 public class RateLimiterEvent {
 
