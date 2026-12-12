@@ -1,0 +1,254 @@
+package cn.shuai.learn.ratelimiter.redis;
+
+import cn.shuai.learn.ratelimiter.config.RateLimiterRuleProperties;
+import cn.shuai.learn.ratelimiter.core.*;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Redis 分布式滑动日志限流器。
+ * <p>
+ * 使用 ZSET 记录请求：Score 为 Redis TIME 产生的微秒时间戳，Member 为 UUID；
+ * 锁定状态单独使用一个带 TTL 的 Key。请求 Key 与锁定 Key 使用相同的
+ * {@code {subject:digest}} Hash Tag，保证在 Redis Cluster 中落在同一个 Slot，
+ * 从而可以在一个 Lua 脚本内原子操作。
+ */
+public class RedisUserRateLimiter implements RateLimiter {
+
+    /**
+     * 请求 Key 的 TTL 安全余量。
+     */
+    private static final long TTL_SAFETY_MILLIS = 60_000L;
+
+    /**
+     * 所有判断都在一次脚本执行中完成，避免 EXISTS/ZCARD/ZADD 之间的竞态。
+     */
+    private static final String LUA = """
+            -- KEYS[1] requests key
+            -- KEYS[2] lock key
+            -- ARGV[1] max requests
+            -- ARGV[2] window size, micros
+            -- ARGV[3] lock size, millis
+            -- ARGV[4] unique member
+            -- ARGV[5] request key ttl, millis
+            
+            -- Redis 统一时间源，避免应用服务器时钟偏差
+            local time = redis.call('TIME')
+            local now = tonumber(time[1]) * 1000000 + tonumber(time[2])
+            
+            local maxCount = tonumber(ARGV[1])
+            local windowMicros = tonumber(ARGV[2])
+            local lockMillis = tonumber(ARGV[3])
+            
+            -- 1. 先检查锁定状态
+            if redis.call('EXISTS', KEYS[2]) == 1 then
+                local ttl = redis.call('PTTL', KEYS[2])
+                if ttl < 0 then
+                    ttl = 0
+                end
+                return {0, ttl, 1}
+            end
+            
+            -- 2. 清理窗口外记录，区间为 [now - window, now]
+            local windowStart = now - windowMicros
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', '(' .. string.format('%.0f', windowStart))
+            
+            -- 3. 统计窗口内请求数量
+            local count = redis.call('ZCARD', KEYS[1])
+            
+            -- 4. 达到阈值：按配置锁定并拒绝，本次请求不记录
+            if count >= maxCount then
+                local retry = 0
+                if lockMillis > 0 then
+                    redis.call('SET', KEYS[2], '1', 'PX', string.format('%.0f', lockMillis))
+                    retry = lockMillis
+                else
+                    local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+                    if oldest[2] then
+                        retry = math.ceil((tonumber(oldest[2]) + windowMicros - now) / 1000)
+                        if retry < 0 then
+                            retry = 0
+                        end
+                    end
+                end
+                return {0, retry, 2}
+            end
+            
+            -- 5. 记录本次请求
+            redis.call('ZADD', KEYS[1], string.format('%.0f', now), ARGV[4])
+            redis.call('PEXPIRE', KEYS[1], string.format('%.0f', ARGV[5]))
+            
+            return {1, 0, 0}
+            """;
+
+    /**
+     * 返回数组：[是否放行, 建议重试毫秒, 结果码]
+     * 结果码：0 放行，1 锁定中，2 达到阈值。
+     */
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> ACQUIRE_SCRIPT = new DefaultRedisScript<>(LUA, List.class);
+
+    private final String ruleName;
+
+    private final String keyPrefix;
+
+    private final int maxRequestsCount;
+
+    private final long windowSizeMicros;
+
+    private final long lockSizeMillis;
+
+    private final long requestKeyTtlMillis;
+
+    private final StringRedisTemplate redisTemplate;
+
+    private final SubjectKeyEncoder subjectKeyEncoder;
+
+    public RedisUserRateLimiter(String ruleName,
+                                RateLimiterRuleProperties rule,
+                                String keyPrefix,
+                                StringRedisTemplate redisTemplate,
+                                SubjectKeyEncoder subjectKeyEncoder) {
+
+        this.ruleName = ruleName;
+        this.keyPrefix = keyPrefix;
+        this.redisTemplate = redisTemplate;
+        this.subjectKeyEncoder = subjectKeyEncoder;
+        this.maxRequestsCount = rule.getMaxRequestsCount();
+        this.windowSizeMicros = rule.getWindowSizeSeconds() * 1_000_000L;
+        this.lockSizeMillis = rule.getLockSizeSeconds() * 1000L;
+        this.requestKeyTtlMillis = calculateRequestKeyTtl(
+                rule.getWindowSizeSeconds() * 1000L,
+                this.lockSizeMillis
+        );
+    }
+
+    @Override
+    public RateLimitResult acquire(SubjectKey subjectKey) {
+
+        if (subjectKey == null) {
+            throw new IllegalArgumentException("subjectKey 不能为空");
+        }
+
+        String digest = subjectKeyEncoder.encode(subjectKey);
+        String subjectTag = "{" + "subject:" + digest + "}";
+        String baseKey = keyPrefix + ":" + ruleName + ":" + subjectTag;
+
+        List<String> keys = List.of(baseKey + ":requests", baseKey + ":lock");
+
+        List<?> reply;
+        try {
+            reply = redisTemplate.execute(
+                    ACQUIRE_SCRIPT,
+                    keys,
+                    String.valueOf(maxRequestsCount),
+                    String.valueOf(windowSizeMicros),
+                    String.valueOf(lockSizeMillis),
+                    UUID.randomUUID().toString(),
+                    String.valueOf(requestKeyTtlMillis)
+            );
+        } catch (RuntimeException e) {
+            throw translate(e);
+        }
+
+        return toResult(reply);
+    }
+
+    /**
+     * 请求 Key 至少覆盖窗口长度，并额外保留锁定期间的计数，最后加安全余量。
+     * 锁定 Key 有独立 TTL，不依赖请求 Key 的过期时间。
+     */
+    private static long calculateRequestKeyTtl(long windowMillis, long lockMillis) {
+        return windowMillis + Math.max(lockMillis, windowMillis) + TTL_SAFETY_MILLIS;
+    }
+
+    private RateLimitResult toResult(List<?> reply) {
+
+        if (reply == null || reply.size() < 3) {
+            throw new RateLimitInfrastructureException("Redis 限流脚本返回结果格式非法: " + reply, null);
+        }
+
+        long allowed = asLong(reply.get(0));
+        long retryAfterMillis = asLong(reply.get(1));
+
+        if (allowed == 1L) {
+            return RateLimitResult.allow();
+        }
+
+        return RateLimitResult.reject(RejectReason.RATE_LIMITED, Math.max(0L, retryAfterMillis));
+    }
+
+    /**
+     * Lua 的数值返回在 Lettuce 下是 Long；兼容使用其他序列化器时返回的
+     * String / byte[] 形态。
+     */
+    private static long asLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof byte[] bytes) {
+            return Long.parseLong(new String(bytes, StandardCharsets.UTF_8));
+        }
+        if (value instanceof String text) {
+            return Long.parseLong(text);
+        }
+        throw new IllegalStateException("无法解析 Redis 脚本返回值: " + value);
+    }
+
+    /**
+     * 把 Redis 基础设施异常转换为统一异常，其余异常原样返回。
+     * <p>
+     * 不能把所有 RedisSystemException 都当作基础设施故障，必须分析根因：
+     * 参数错误、类型错误、序列化错误都不应触发降级。
+     */
+    private static RuntimeException translate(RuntimeException error) {
+
+        if (error instanceof RateLimitInfrastructureException) {
+            return error;
+        }
+
+        if (isInfrastructureFailure(error)) {
+            return new RateLimitInfrastructureException(
+                    "Redis 限流命令执行失败: " + error.getMessage(),
+                    error
+            );
+        }
+
+        return error;
+    }
+
+    private static boolean isInfrastructureFailure(Throwable error) {
+
+        Throwable cause = error;
+        for (int depth = 0; cause != null && depth < 10; depth++) {
+
+            if (cause instanceof RedisConnectionFailureException
+                    || cause instanceof QueryTimeoutException) {
+                return true;
+            }
+
+            String className = cause.getClass().getName();
+            if (className.equals("org.springframework.data.redis.RedisCommandTimeoutException")
+                    || className.equals("io.lettuce.core.RedisConnectionException")
+                    || className.equals("io.lettuce.core.RedisCommandTimeoutException")) {
+                return true;
+            }
+
+            if (cause instanceof java.io.IOException
+                    || cause instanceof java.util.concurrent.TimeoutException) {
+                return true;
+            }
+
+            cause = cause.getCause();
+        }
+
+        return false;
+    }
+}

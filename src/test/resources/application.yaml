@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: rate-limiter-tests
+
+user-rate-limiter:
+  type: LOCAL
+
+  redis:
+    key-prefix: app:rate-limit
+    timeout-millis: 100
+    fallback-strategy: LOCAL_FALLBACK
+    subject-key:
+      algorithm: HMAC_SHA256
+      secret: test-only-secret-change-me-0123456789abcdef
+
+  monitoring:
+    enabled: true
+
+  rules:
+    sms-rule:
+      max-requests-count: 10
+      window-size-seconds: 600
+      lock-size-seconds: 1800
+      idle-timeout-seconds: 3600
+    attachment-rule:
+      max-requests-count: 100
+      window-size-seconds: 600
+      lock-size-seconds: 300
+      idle-timeout-seconds: 3600
+    login-rule:
+      max-requests-count: 5
+      window-size-seconds: 60
+      lock-size-seconds: 900
+      idle-timeout-seconds: 1800
+    register-rule:
+      max-requests-count: 3
+      window-size-seconds: 3600
+      lock-size-seconds: 3600
+      idle-timeout-seconds: 7200
