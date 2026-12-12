@@ -183,6 +183,19 @@ REDIS 装配测试只验证对象创建，不连接 Redis。
 | `rate_limiter_errors_total` | Counter | `rule`, `type`, `error` |
 
 `degradation_error` 标签记录降级时的基础设施异常类型，便于区分连接失败与超时。
+
+`rate_limiter_errors_total` 的 `error` 标签不是异常类名，而是收敛后的固定分类，避免自定义异常导致指标基数膨胀：
+
+| 标签值 | 含义 |
+| --- | --- |
+| `infrastructure` | Redis 连接失败、命令超时等基础设施异常 |
+| `illegal_argument` | 参数非法（如空主体、非法 IP） |
+| `illegal_state` | 状态异常（如脚本返回值无法解析） |
+| `null_pointer` | 空指针 |
+| `other` | 其余未分类异常 |
+
+`rate_limiter_execution_duration` 同时统计正常结果与异常请求的耗时。故障期间（如 Redis 超时）的延迟会直接反映在 P99 上，不会因为只统计成功请求而失真。
+
 指标 Meter 按标签组合缓存，避免每次请求重复构造 Tag 与查找注册表。
 
 ## 测试
@@ -191,10 +204,12 @@ REDIS 装配测试只验证对象创建，不连接 Redis。
 mvn test
 ```
 
-覆盖：窗口边界、锁定与到期、并发精确放行、规则隔离、事件分发与异常隔离、三种降级策略、
-配置校验、Spring 自动装配与按名注入、监控指标输出。
+覆盖：窗口边界、锁定与到期、并发精确放行、规则隔离、窗口惰性回收（阈值触发、锁定期保护、回收后重建）、
+规则停用语义、事件分发与异常隔离、三种降级策略、Lua 返回协议解析（4 种结果码 + 异常分支）、
+配置校验、Spring 自动装配与按名注入、监控指标输出与异常分类。
 
-REDIS 模式另有装配测试（不连接真实 Redis）。真实 Lua 行为验证需要可用的 Redis 服务。
+REDIS 模式另有装配测试（不连接真实 Redis）。**真实 Lua 行为尚未验证**：脚本原子性、ZSET 窗口边界、
+Key TTL、Cluster 同 Slot 均需真实 Redis，补齐需引入 Testcontainers 与 Docker 环境。
 
 ## 生产环境建议
 
@@ -210,6 +225,9 @@ REDIS 模式另有装配测试（不连接真实 Redis）。真实 Lua 行为验
 ## 已知限制
 
 - `type` 启动后固定，不支持运行时在 LOCAL / REDIS 间切换（涉及限流状态迁移）。
-- 规则停用是逻辑停用，不物理删除 Spring Bean，需重启才彻底移除。
-- LOCAL 模式下窗口数长期低于 128 时不会触发全量回收，属性能与内存的权衡。
+- 规则停用是逻辑停用，不物理删除 Spring Bean，需重启才彻底移除。停用后仍持有 Executor 引用的调用方会收到 `RateLimiterRuleDisabledException`。
+- LOCAL 模式下窗口数长期低于 128（`CLEAN_MIN_SIZE`）时不会触发全量回收，属性能与内存的权衡。
 - REDIS 模式下各规则共用一份 HMAC 密钥，密钥不可动态刷新，否则 Redis Key 整体漂移。
+- REDIS 的真实集成测试缺失：当前只覆盖 Lua 返回协议解析与降级装饰器，尚未在真实 Redis 上验证脚本原子性、窗口边界、Key TTL 与 Cluster 同 Slot。补齐需要 Docker 环境（Testcontainers）。
+- `idleTimeoutSeconds` 上限为 365 天（`RateLimiterConstants.MAX_TIME_SECONDS`），超出会在配置校验阶段直接失败；它只受换算上限约束，没有更严格的业务上限。
+- `SubjectKey.ip()` 不负责 IPv6 文本标准化，`SubjectKey.phone()` 只校验 E.164 格式、不验证号码真实性，均需调用方保证。

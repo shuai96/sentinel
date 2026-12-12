@@ -2,6 +2,8 @@ package cn.shuai.learn.ratelimiter.redis;
 
 import cn.shuai.learn.ratelimiter.config.RateLimiterRuleProperties;
 import cn.shuai.learn.ratelimiter.core.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,10 +27,33 @@ import java.util.UUID;
  */
 public class RedisUserRateLimiter implements RateLimiter {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisUserRateLimiter.class);
+
     /**
      * 请求 Key 的 TTL 安全余量。
      */
     private static final long TTL_SAFETY_MILLIS = 60_000L;
+
+    /**
+     * 脚本结果码：正常放行。
+     */
+    private static final long RESULT_ALLOWED = 0L;
+
+    /**
+     * 脚本结果码：处于锁定状态。
+     */
+    private static final long RESULT_LOCKED = 1L;
+
+    /**
+     * 脚本结果码：窗口内请求数达到阈值。
+     */
+    private static final long RESULT_THRESHOLD = 2L;
+
+    /**
+     * 脚本结果码：锁定 Key 缺少 TTL，脚本已补写。属于异常状态，需要告警，
+     * 不能静默当成普通拒绝。
+     */
+    private static final long RESULT_LOCK_TTL_REPAIRED = 3L;
 
     /**
      * 所有判断都在一次脚本执行中完成，避免 EXISTS/ZCARD/ZADD 之间的竞态。
@@ -53,10 +78,25 @@ public class RedisUserRateLimiter implements RateLimiter {
             -- 1. 先检查锁定状态
             if redis.call('EXISTS', KEYS[2]) == 1 then
                 local ttl = redis.call('PTTL', KEYS[2])
-                if ttl < 0 then
-                    ttl = 0
+
+                -- PTTL 返回 -1：Key 存在但没有过期时间。正常情况下锁定 Key 只由
+                -- SET ... PX 创建，不会落入该状态；一旦出现（历史数据、人工写入、
+                -- 脚本升级等），若按 0 处理会让请求被永久拒绝且 retryAfter 恒为 0。
+                -- 这里按锁定时长补写 TTL 自愈，并用结果码 3 让上层记录告警。
+                if ttl == -1 then
+                    local repair = lockMillis
+                    if repair <= 0 then
+                        repair = 1
+                    end
+                    redis.call('PEXPIRE', KEYS[2], string.format('%.0f', repair))
+                    return {0, repair, 3}
                 end
-                return {0, ttl, 1}
+
+                -- PTTL 返回 -2：Key 在 EXISTS 与 PTTL 之间恰好过期，属正常竞态，
+                -- 视为未锁定，继续走下面的正常流程。
+                if ttl >= 0 then
+                    return {0, ttl, 1}
+                end
             end
             
             -- 2. 清理窗口外记录，区间为 [now - window, now]
@@ -172,20 +212,56 @@ public class RedisUserRateLimiter implements RateLimiter {
         return windowMillis + Math.max(lockMillis, windowMillis) + TTL_SAFETY_MILLIS;
     }
 
-    private RateLimitResult toResult(List<?> reply) {
+    /**
+     * 解析 Lua 脚本返回值 {@code [是否放行, 建议重试毫秒, 结果码]}。
+     * <p>
+     * 四个结果码必须严格区分：把协议错位直接当成"普通限流拒绝"会掩盖真实故障，
+     * 因此未知结果码归为基础设施异常，交由降级策略处理。
+     * <p>
+     * 包级可见，便于直接构造返回值验证协议解析，无需真实 Redis。
+     */
+    RateLimitResult toResult(List<?> reply) {
 
         if (reply == null || reply.size() < 3) {
             throw new RateLimitInfrastructureException("Redis 限流脚本返回结果格式非法: " + reply, null);
         }
 
-        long allowed = asLong(reply.get(0));
-        long retryAfterMillis = asLong(reply.get(1));
+        long allowed;
+        long retryAfterMillis;
+        long resultCode;
 
-        if (allowed == 1L) {
+        try {
+            allowed = asLong(reply.get(0));
+            retryAfterMillis = asLong(reply.get(1));
+            resultCode = asLong(reply.get(2));
+        } catch (RuntimeException e) {
+            throw new RateLimitInfrastructureException("Redis 限流脚本返回值无法解析: " + reply, e);
+        }
+
+        long retry = Math.max(0L, retryAfterMillis);
+
+        if (resultCode == RESULT_ALLOWED) {
+            if (allowed != 1L) {
+                throw new RateLimitInfrastructureException(
+                        "Redis 限流脚本返回矛盾结果：allowed=" + allowed + "，但结果码表示放行", null
+                );
+            }
             return RateLimitResult.allow();
         }
 
-        return RateLimitResult.reject(RejectReason.RATE_LIMITED, Math.max(0L, retryAfterMillis));
+        if (resultCode == RESULT_LOCKED || resultCode == RESULT_THRESHOLD) {
+            return RateLimitResult.reject(RejectReason.RATE_LIMITED, retry);
+        }
+
+        if (resultCode == RESULT_LOCK_TTL_REPAIRED) {
+            // 脚本已经补写 TTL，本次仍按锁定拒绝，同时通过日志暴露异常状态。
+            log.warn("检测到锁定 Key 缺少过期时间，已按锁定时长补写，rule={}", ruleName);
+            return RateLimitResult.reject(RejectReason.RATE_LIMITED, retry);
+        }
+
+        throw new RateLimitInfrastructureException(
+                "Redis 限流脚本返回未知结果码: " + resultCode, null
+        );
     }
 
     /**

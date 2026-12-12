@@ -2,6 +2,7 @@ package cn.shuai.learn.ratelimiter.local;
 
 import cn.shuai.learn.ratelimiter.core.RateLimitResult;
 import cn.shuai.learn.ratelimiter.core.RateLimiter;
+import cn.shuai.learn.ratelimiter.core.RateLimiterConstants;
 import cn.shuai.learn.ratelimiter.core.RejectReason;
 import cn.shuai.learn.ratelimiter.core.SubjectKey;
 
@@ -49,10 +50,12 @@ public class LocalUserRateLimiter implements RateLimiter {
     private static final int CLEAN_MIN_SIZE = 128;
 
     /**
-     * 时间参数上限：365 天。配置校验对窗口和锁定另有 7 天限制，
-     * 这里只作为换算溢出保护。
+     * 时间参数上限：365 天。
+     * <p>
+     * 直接引用配置校验使用的同一个常量，避免校验与实现各自维护一套上限，
+     * 出现"校验通过但创建时失败"的落差。
      */
-    private static final long MAX_TIME_SECONDS = TimeUnit.DAYS.toSeconds(365);
+    private static final long MAX_TIME_SECONDS = RateLimiterConstants.MAX_TIME_SECONDS;
 
     /**
      * 窗口内最大请求限制数量。

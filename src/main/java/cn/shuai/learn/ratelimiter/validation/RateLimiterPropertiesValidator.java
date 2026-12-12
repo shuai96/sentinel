@@ -94,6 +94,19 @@ public class RateLimiterPropertiesValidator {
         }
 
         /*
+         * idleTimeoutSeconds 必须在这里拦下：LocalUserRateLimiter 内部还有一层
+         * MAX_TIME_SECONDS 的换算保护，若配置超限只会在创建限流器（容器刷新
+         * 后期）时抛出 IllegalArgumentException。提前到配置校验，失败原因更明确。
+         */
+        if (rule.getIdleTimeoutSeconds() != null
+                && rule.getIdleTimeoutSeconds() > RateLimiterConstants.MAX_TIME_SECONDS) {
+            throw new RateLimiterConfigurationException(
+                    "规则 " + ruleName + " 的 idleTimeoutSeconds 不能超过 "
+                            + RateLimiterConstants.MAX_TIME_SECONDS + " 秒"
+            );
+        }
+
+        /*
          * 回收条件是“空闲超时 + 队列全部过期”，因此 idleTimeout 小于窗口时
          * 窗口不会提前回收。这里只告警，不拒绝启动。
          */

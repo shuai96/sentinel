@@ -38,6 +38,13 @@ public final class SubjectKey {
         return new SubjectKey("USER:" + userId);
     }
 
+    /**
+     * 按 E.164 格式构造手机号主体。
+     * <p>
+     * 只校验格式（{@code +} 开头、国家码首位非 0、总长不超过 15 位），
+     * 不校验号码真实性：是否已分配、是否可达、是否属于当前国家码，都属于
+     * 业务侧职责，组件不做额外查询或补全。
+     */
     public static SubjectKey phone(String e164Phone) {
         if (e164Phone == null || !E164_PATTERN.matcher(e164Phone).matches()) {
             throw new IllegalArgumentException("手机号必须是合法的 E.164 格式");

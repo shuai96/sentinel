@@ -1,5 +1,6 @@
 package cn.shuai.learn.ratelimiter.monitoring;
 
+import cn.shuai.learn.ratelimiter.core.RateLimitInfrastructureException;
 import cn.shuai.learn.ratelimiter.core.RejectReason;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -66,21 +67,15 @@ public class MicrometerRateLimiterListener implements RateLimiterListener {
                 "degradation_error", t.degradationError()
         )).increment();
 
-        TimerTags timerTags = new TimerTags(event.getRuleName(), event.getType().name());
-        timers.computeIfAbsent(timerTags, t -> meterRegistry.timer(
-                EXECUTION_DURATION,
-                "rule", t.rule(),
-                "type", t.type()
-        )).record(event.getCostNanos(), TimeUnit.NANOSECONDS);
+        recordDuration(event.getRuleName(), event.getType().name(), event.getCostNanos());
     }
 
     @Override
     public void onError(RateLimiterErrorEvent event) {
-
         ErrorTags tags = new ErrorTags(
                 event.getRuleName(),
                 event.getType().name(),
-                event.getError().getClass().getSimpleName()
+                classify(event.getError())
         );
         errorCounters.computeIfAbsent(tags, t -> meterRegistry.counter(
                 ERRORS_TOTAL,
@@ -88,6 +83,46 @@ public class MicrometerRateLimiterListener implements RateLimiterListener {
                 "type", t.type(),
                 "error", t.error()
         )).increment();
+
+        /*
+         * 异常请求同样计入耗时。Redis 超时这类故障恰恰是最需要观察延迟的场景，
+         * 只统计成功结果会让故障期间的 P99 严重失真。这里复用同一组 rule/type
+         * 标签的 Timer，不新增标签维度，避免指标基数膨胀。
+         */
+        recordDuration(event.getRuleName(), event.getType().name(), event.getCostNanos());
+    }
+
+    /**
+     * 把异常收敛到固定几类。
+     * <p>
+     * 若直接使用异常简单类名，业务或第三方库引入的自定义异常会让 {@code error}
+     * 标签无限膨胀，最终拖垮指标存储。分类只用于监控聚合，不改变异常本身的传播。
+     */
+    static String classify(Throwable error) {
+
+        if (error instanceof RateLimitInfrastructureException) {
+            return "infrastructure";
+        }
+        if (error instanceof IllegalArgumentException) {
+            return "illegal_argument";
+        }
+        if (error instanceof IllegalStateException) {
+            return "illegal_state";
+        }
+        if (error instanceof NullPointerException) {
+            return "null_pointer";
+        }
+        return "other";
+    }
+
+    private void recordDuration(String ruleName, String type, long costNanos) {
+
+        TimerTags timerTags = new TimerTags(ruleName, type);
+        timers.computeIfAbsent(timerTags, t -> meterRegistry.timer(
+                EXECUTION_DURATION,
+                "rule", t.rule(),
+                "type", t.type()
+        )).record(costNanos, TimeUnit.NANOSECONDS);
     }
 
     /**

@@ -1,5 +1,6 @@
 package cn.shuai.learn.ratelimiter.monitoring;
 
+import cn.shuai.learn.ratelimiter.core.RateLimitInfrastructureException;
 import cn.shuai.learn.ratelimiter.core.RateLimiterType;
 import cn.shuai.learn.ratelimiter.core.RejectReason;
 import io.micrometer.core.instrument.Meter;
@@ -87,8 +88,66 @@ class MicrometerRateLimiterListenerTest {
                 MicrometerRateLimiterListener.ERRORS_TOTAL,
                 "rule", "login-rule",
                 "type", "LOCAL",
-                "error", "IllegalStateException"
+                "error", "illegal_state"
         ).count());
+
+        // 异常请求同样要计入耗时，否则故障期间的延迟分布缺失
+        assertEquals(2.0, registry.timer(
+                MicrometerRateLimiterListener.EXECUTION_DURATION,
+                "rule", "login-rule",
+                "type", "LOCAL"
+        ).count(), "结果与异常事件都应记录耗时");
+    }
+
+    /**
+     * 异常必须收敛到固定分类，否则第三方自定义异常会让 error 标签无限膨胀。
+     */
+    @Test
+    void shouldCollapseErrorTypesIntoFixedLabels() {
+
+        assertEquals("infrastructure", MicrometerRateLimiterListener.classify(
+                new RateLimitInfrastructureException("redis down", null)));
+        assertEquals("illegal_argument", MicrometerRateLimiterListener.classify(
+                new IllegalArgumentException("bad key")));
+        assertEquals("illegal_state", MicrometerRateLimiterListener.classify(
+                new IllegalStateException("bad state")));
+        assertEquals("null_pointer", MicrometerRateLimiterListener.classify(
+                new NullPointerException()));
+        assertEquals("other", MicrometerRateLimiterListener.classify(
+                new RuntimeException("custom")));
+    }
+
+    /**
+     * 不同自定义异常类型应落到同一个标签值，保证基数不随异常种类增长。
+     */
+    @Test
+    void shouldUseSingleLabelForUnrelatedCustomExceptions() {
+
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        MicrometerRateLimiterListener listener = new MicrometerRateLimiterListener(registry);
+
+        listener.onError(new RateLimiterErrorEvent(
+                "sms-rule", RateLimiterType.LOCAL, new FooException(), 10L));
+        listener.onError(new RateLimiterErrorEvent(
+                "sms-rule", RateLimiterType.LOCAL, new BarException(), 10L));
+
+        assertEquals(1, registry.getMeters().stream()
+                .map(Meter::getId)
+                .filter(id -> id.getName().equals(MicrometerRateLimiterListener.ERRORS_TOTAL))
+                .count(), "两个自定义异常应归并为同一个 Meter");
+
+        assertEquals(2.0, registry.counter(
+                MicrometerRateLimiterListener.ERRORS_TOTAL,
+                "rule", "sms-rule",
+                "type", "LOCAL",
+                "error", "other"
+        ).count());
+    }
+
+    private static final class FooException extends RuntimeException {
+    }
+
+    private static final class BarException extends RuntimeException {
     }
 
     @Test

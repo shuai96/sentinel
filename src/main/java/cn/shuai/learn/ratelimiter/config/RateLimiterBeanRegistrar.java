@@ -109,13 +109,17 @@ public class RateLimiterBeanRegistrar
 
     /**
      * 规则 ID 同时作为 Bean 名，必须保证不与容器中已有 Bean 冲突。
+     * <p>
+     * 使用 {@code isBeanNameInUse} 而非 {@code containsBeanDefinition}：后者只检查
+     * BeanDefinition，会漏掉通过 registerAlias 注册的别名和已经存在的单例。
+     * 规则名一旦与别名重合，registerBeanDefinition 会静默覆盖，导致难以排查的问题。
      */
     private void validateBeanNames(RateLimiterProperties properties, BeanDefinitionRegistry registry) {
 
         for (String ruleName : properties.getRules().keySet()) {
-            if (registry.containsBeanDefinition(ruleName)) {
+            if (registry.isBeanNameInUse(ruleName)) {
                 throw new RateLimiterConfigurationException(
-                        "规则 ID 与已有 Spring Bean 冲突: " + ruleName
+                        "规则 ID 与已有 Spring Bean 名称冲突: " + ruleName
                 );
             }
         }

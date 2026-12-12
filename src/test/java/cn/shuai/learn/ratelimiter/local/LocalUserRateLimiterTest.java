@@ -129,4 +129,107 @@ class LocalUserRateLimiterTest {
         LocalUserRateLimiter limiter = new LocalUserRateLimiter(5, 60, 0, 1800);
         assertThrows(IllegalArgumentException.class, () -> limiter.acquire(null));
     }
+
+    /**
+     * 窗口数低于 CLEAN_MIN_SIZE(128) 时不触发全量扫描，即使空闲时间已超。
+     * 这是有意的性能取舍，测试固定该行为，避免被误改。
+     */
+    @Test
+    void shouldNotScanWhenWindowCountBelowThreshold() {
+
+        AtomicLong now = new AtomicLong(0L);
+        LocalUserRateLimiter limiter = new LocalUserRateLimiter(5, 60, 0, 300, now::get);
+
+        for (long i = 0; i < 127; i++) {
+            limiter.acquire(SubjectKey.user(i));
+        }
+
+        now.set(TimeUnit.SECONDS.toNanos(400));
+        limiter.acquire(SubjectKey.user(5000L));
+
+        assertEquals(128, limiter.getUserWindowCount(), "未达阈值不扫描，旧窗口全部保留");
+    }
+
+    @Test
+    void shouldReclaimIdleWindowsOnceThresholdReached() {
+
+        AtomicLong now = new AtomicLong(0L);
+        LocalUserRateLimiter limiter = new LocalUserRateLimiter(5, 60, 0, 300, now::get);
+
+        for (long i = 0; i < 128; i++) {
+            limiter.acquire(SubjectKey.user(i));
+        }
+        assertEquals(128, limiter.getUserWindowCount());
+
+        // 越过空闲超时(300s)与扫描间隔(60s)，由下一次请求驱动回收
+        now.set(TimeUnit.SECONDS.toNanos(400));
+        limiter.acquire(SubjectKey.user(9999L));
+
+        assertEquals(1, limiter.getUserWindowCount(),
+                "空闲超时且队列已空的窗口应全部回收，只剩本次新建窗口");
+    }
+
+    /**
+     * idleTimeoutSeconds 小于窗口长度时，窗口内仍有未过期记录，不能回收。
+     */
+    @Test
+    void shouldKeepWindowWhileRequestsStillInsideWindow() {
+
+        AtomicLong now = new AtomicLong(0L);
+        LocalUserRateLimiter limiter = new LocalUserRateLimiter(5, 120, 0, 10, now::get);
+
+        for (long i = 0; i < 128; i++) {
+            limiter.acquire(SubjectKey.user(i));
+        }
+
+        // 已超 idleTimeout(10s) 且满足扫描间隔(60s)，但 t=0 的记录仍在 120s 窗口内
+        now.set(TimeUnit.SECONDS.toNanos(60));
+        limiter.acquire(SubjectKey.user(6666L));
+
+        assertEquals(129, limiter.getUserWindowCount(),
+                "队列非空的窗口必须保留，否则会丢失窗口内计数");
+    }
+
+    /**
+     * 锁定期内不允许回收：删除窗口会让下次请求重建一个没有锁定状态的窗口，
+     * 等于绕过锁定。
+     */
+    @Test
+    void shouldNotReclaimWindowUnderLock() {
+
+        AtomicLong now = new AtomicLong(0L);
+        LocalUserRateLimiter limiter = new LocalUserRateLimiter(1, 60, 600, 300, now::get);
+
+        for (long i = 0; i < 128; i++) {
+            limiter.acquire(SubjectKey.user(i));
+        }
+
+        // 第 2 次请求触发 0 号主体锁定 600s
+        assertFalse(limiter.acquire(SubjectKey.user(0L)).isAllowed());
+
+        now.set(TimeUnit.SECONDS.toNanos(400));
+        limiter.acquire(SubjectKey.user(8888L));
+
+        assertEquals(2, limiter.getUserWindowCount(), "锁定中的窗口不能被回收");
+        assertFalse(limiter.acquire(SubjectKey.user(0L)).isAllowed(), "锁定期内仍应拒绝");
+    }
+
+    @Test
+    void shouldRecreateWindowWithFreshQuotaAfterReclaim() {
+
+        AtomicLong now = new AtomicLong(0L);
+        LocalUserRateLimiter limiter = new LocalUserRateLimiter(2, 60, 0, 300, now::get);
+
+        for (long i = 0; i < 128; i++) {
+            limiter.acquire(SubjectKey.user(i));
+        }
+
+        now.set(TimeUnit.SECONDS.toNanos(400));
+        limiter.acquire(SubjectKey.user(7777L));
+
+        // 被回收的主体重新访问时应重建窗口，并重新拥有完整额度
+        assertTrue(limiter.acquire(SubjectKey.user(1L)).isAllowed());
+        assertTrue(limiter.acquire(SubjectKey.user(1L)).isAllowed());
+        assertFalse(limiter.acquire(SubjectKey.user(1L)).isAllowed());
+    }
 }

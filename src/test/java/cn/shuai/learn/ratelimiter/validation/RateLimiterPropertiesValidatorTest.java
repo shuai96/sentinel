@@ -160,6 +160,27 @@ class RateLimiterPropertiesValidatorTest {
     }
 
     @Test
+    void rejectsIdleTimeoutOverUpperLimit() {
+        RateLimiterProperties properties = localProperties("sms-rule");
+        properties.getRules().get("sms-rule")
+                .setIdleTimeoutSeconds(RateLimiterConstants.MAX_TIME_SECONDS + 1);
+
+        RateLimiterConfigurationException error = assertThrows(
+                RateLimiterConfigurationException.class, () -> validator.validate(properties));
+        assertTrue(error.getMessage().contains("idleTimeoutSeconds"),
+                "错误信息应指明具体字段，便于定位配置项");
+    }
+
+    @Test
+    void acceptsIdleTimeoutAtUpperLimit() {
+        RateLimiterProperties properties = localProperties("sms-rule");
+        properties.getRules().get("sms-rule")
+                .setIdleTimeoutSeconds(RateLimiterConstants.MAX_TIME_SECONDS);
+
+        assertDoesNotThrow(() -> validator.validate(properties));
+    }
+
+    @Test
     void idleTimeoutSmallerThanWindowIsOnlyWarning() {
         RateLimiterProperties properties = localProperties("sms-rule");
         properties.getRules().get("sms-rule").setWindowSizeSeconds(600L);
