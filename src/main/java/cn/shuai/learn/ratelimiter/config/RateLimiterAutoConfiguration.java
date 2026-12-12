@@ -6,7 +6,8 @@ import cn.shuai.learn.ratelimiter.monitoring.RateLimiterListener;
 import cn.shuai.learn.ratelimiter.registry.RateLimiterFactory;
 import cn.shuai.learn.ratelimiter.registry.RateLimiterRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -24,9 +25,10 @@ import java.util.Map;
  * 规则 Executor 由 {@link RateLimiterBeanRegistrar} 动态注册为 Bean，Bean 名即规则 ID，
  * 业务通过 {@code @Resource(name = "规则ID")} 注入。
  */
-@Slf4j
 @Configuration(proxyBeanMethods = false)
 public class RateLimiterAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimiterAutoConfiguration.class);
 
     /**
      * 注册器必须是 BeanFactory 后处理器，才能在业务 Bean 实例化之前完成动态注册。

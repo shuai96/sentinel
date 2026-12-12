@@ -3,7 +3,8 @@ package cn.shuai.learn.ratelimiter.core;
 import cn.shuai.learn.ratelimiter.monitoring.RateLimiterErrorEvent;
 import cn.shuai.learn.ratelimiter.monitoring.RateLimiterEvent;
 import cn.shuai.learn.ratelimiter.monitoring.RateLimiterListener;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Objects;
@@ -19,8 +20,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * 注意：Redis 降级捕获的异常不会进入本类的 catch 分支，降级故障信息
  * 通过 {@link RateLimitResult#getDegradationErrorType()} 传递。
  */
-@Slf4j
 public class RateLimitExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimitExecutor.class);
 
     /**
      * Listener 异常日志的最小输出间隔，避免日志风暴。

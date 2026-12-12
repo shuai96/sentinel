@@ -1,7 +1,8 @@
 package cn.shuai.learn.ratelimiter.registry;
 
 import cn.shuai.learn.ratelimiter.core.RateLimitExecutor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,8 +13,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 与 Spring Bean 引用同一个 Executor 实例，不重复创建。规则停用只做逻辑停用，
  * 不支持物理删除 Bean。
  */
-@Slf4j
 public class RateLimiterRegistry {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimiterRegistry.class);
 
     private final ConcurrentHashMap<String, RateLimitExecutor> executors = new ConcurrentHashMap<>();
 

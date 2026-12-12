@@ -5,6 +5,16 @@
 
 > 说明：工程目录名沿用 `sentinel`，但本项目是**自研限流组件**，与 Alibaba Sentinel 无依赖关系。
 
+## 项目信息
+
+| 项 | 内容 |
+| --- | --- |
+| 版本 | **1.0** |
+| 作者 | shuai96 |
+| 邮箱 | shuai96@126.com |
+| 更新日期 | 2026-12-13 |
+| Maven 坐标 | `cn.shuai.learn.sentinel:rate-limiter-spring-boot-starter:1.0` |
+
 ## 特性
 
 - **双实现，配置切换**：`type=LOCAL` / `type=REDIS`，启动后固定，业务代码零改动。
@@ -31,22 +41,32 @@
 
 ### 1. 引入依赖
 
-本项目是纯组件库，不包含 Web 层、可执行应用和 Actuator。宿主应用需要以下依赖：
+本项目是纯组件库，不包含 Web 层、可执行应用和 Actuator。宿主应用引入本 Starter：
+
+```xml
+<dependency>
+    <groupId>cn.shuai.learn.sentinel</groupId>
+    <artifactId>rate-limiter-spring-boot-starter</artifactId>
+    <version>1.0</version>
+</dependency>
+```
+
+组件的编译期强依赖只有三项，会随 Starter 一起传导，宿主无需重复引入：
+`spring-boot-starter-validation`（配置校验）、`spring-boot-starter-data-redis`（Redis 限流）、
+`micrometer-core`（内置监听器编译所需）。其中 `StringRedisTemplate` 与 `MeterRegistry`
+的类型出现在自动装配方法签名里，因此这两类必须在 classpath 中。
+
+指标后端由宿主提供，例如引入 Actuator 以获得 `MeterRegistry` Bean，内置监听器才会生效：
 
 ```xml
 <dependency>
     <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-validation</artifactId>
-</dependency>
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-data-redis</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-core</artifactId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
 </dependency>
 ```
+
+> 若需要"LOCAL 模式完全不依赖 Redis"，需把 Redis 自动装配拆成独立配置类并用
+> `@ConditionalOnClass(StringRedisTemplate.class)` 隔离，当前版本未做此拆分。
 
 自动装配入口通过 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 注册，
 打成 jar 后引入即生效。内置 Micrometer 监听器只在宿主提供 `MeterRegistry` Bean 且
@@ -179,7 +199,7 @@ REDIS 模式另有装配测试（不连接真实 Redis）。真实 Lua 行为验
 ## 生产环境建议
 
 - **必须注入随机 HMAC 密钥**：配置 `RATE_LIMIT_HMAC_SECRET` 环境变量（≥ 32 字节随机值）。
-  仓库内的 `dev-only-secret-...` 是公开的开发默认值，校验器会告警，绝不可用于生产。
+  仓库内测试配置使用的 `test-only-secret-...` 仅用于单元测试，绝不可用于生产。
 - **多实例部署用 REDIS**：LOCAL 是单 JVM 状态，多实例下各算各的，实际阈值会被放大 N 倍。
 - **超时保持一致**：`redis.timeout-millis` 与 `spring.data.redis.timeout` 建议同值，
   前者会修改共享的 Lettuce 客户端超时，会影响应用内其他 Redis 操作。

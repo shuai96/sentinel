@@ -10,30 +10,44 @@
     </parent>
 
     <groupId>cn.shuai.learn.sentinel</groupId>
-    <artifactId>sentinel</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
-    <name>sentinel</name>
-    <description>通用用户级限流组件（Spring Boot）</description>
+    <artifactId>rate-limiter-spring-boot-starter</artifactId>
+    <version>1.0</version>
+    <packaging>jar</packaging>
+    <name>rate-limiter-spring-boot-starter</name>
+    <description>通用用户级限流组件（Spring Boot Starter）：LOCAL 滑动日志 / REDIS Lua 原子限流，支持故障降级与 Micrometer 监控</description>
+
+    <developers>
+        <developer>
+            <name>shuai96</name>
+            <email>shuai96@126.com</email>
+        </developer>
+    </developers>
 
     <properties>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <!--
+      纯组件依赖原则：
+      - 只声明编译期真正需要的库，不打包任何可执行应用相关依赖；
+      - webmvc / actuator / lombok 均已移除：本组件不暴露 HTTP 接口，
+        MeterRegistry 由宿主应用提供，日志直接用 SLF4J 显式声明。
+    -->
     <dependencies>
-        <!-- Bean Validation：配置字段校验 -->
+        <!-- Bean Validation：配置字段校验（@NotNull / @Min / @Valid） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- Redis 分布式限流：StringRedisTemplate + Lua -->
+        <!-- Redis 分布式限流：StringRedisTemplate + Lua 脚本 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
-        <!-- Micrometer：内置 Listener 使用 MeterRegistry，宿主应用提供实现 -->
+        <!-- Micrometer：内置 Listener 编译需要 MeterRegistry，实现由宿主应用提供 -->
         <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-core</artifactId>

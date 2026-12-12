@@ -7,7 +7,8 @@ import cn.shuai.learn.ratelimiter.config.RedisProperties;
 import cn.shuai.learn.ratelimiter.config.SubjectKeyProperties;
 import cn.shuai.learn.ratelimiter.core.RateLimiterConstants;
 import cn.shuai.learn.ratelimiter.core.RateLimiterType;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -19,8 +20,9 @@ import java.util.regex.Pattern;
  * 字段级约束由 Bean Validation 完成，这里负责规则 ID 格式、时间上限、
  * LOCAL/REDIS 差异、HMAC 密钥、Redis Key 前缀等约束。
  */
-@Slf4j
 public class RateLimiterPropertiesValidator {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimiterPropertiesValidator.class);
 
     /**
      * 规则 ID 同时作为 Spring Bean 名和 Redis Key 维度，限制为字母开头。
