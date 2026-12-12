@@ -24,8 +24,7 @@ import java.util.Map;
  * <p>
  * 规则 Executor 由 {@link RateLimiterBeanRegistrar} 动态注册为 Bean，Bean 名即规则 ID，
  * 业务通过 {@code @Resource(name = "规则ID")} 注入。
- */
-/**
+ *
  * @author shuai96@126.com
  * @version 1.0
  * @since 2026-12-13

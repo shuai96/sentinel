@@ -132,6 +132,57 @@ class RedisUserRateLimiterResultTest {
         RateLimitResult result = limiter().toResult(List.of(0L, -5L, 2L));
 
         assertFalse(result.isAllowed());
-        assertEquals(0L, result.getRetryAfterMillis());
+        assertEquals(1L, result.getRetryAfterMillis());
+    }
+
+    /**
+     * lockSize=0 时建议重试时间来自窗口边界：Redis TIME 是微秒精度，换算成毫秒
+     * 向上取整后仍可能为 0。返回 0 会让调用方立即重试并再次被拒，形成忙等，
+     * 因此下限固定为 1ms。
+     */
+    @Test
+    void retryAfterIsAtLeastOneMillisecondAtWindowBoundary() {
+
+        RateLimitResult result = limiter().toResult(List.of(0L, 0L, 2L));
+
+        assertFalse(result.isAllowed());
+        assertEquals(1L, result.getRetryAfterMillis());
+    }
+
+    /**
+     * 锁定中但 PTTL 恰好返回 0（即将过期）也不能透传 0。
+     */
+    @Test
+    void lockedReplyWithZeroTtlStillReturnsOneMillisecond() {
+
+        RateLimitResult result = limiter().toResult(List.of(0L, 0L, 1L));
+
+        assertFalse(result.isAllowed());
+        assertEquals(1L, result.getRetryAfterMillis());
+    }
+
+    /**
+     * allowed 与结果码必须双向一致：脚本被误改后返回 {1, 0, 2}（要求拒绝却标记放行），
+     * 若只校验"结果码为 0 时 allowed 必须为 1"，这一组合会被静默放行，直接突破限流。
+     */
+    @Test
+    void rejectsAllowedFlagContradictingRejectCode() {
+
+        assertThrows(RateLimitInfrastructureException.class,
+                () -> limiter().toResult(List.of(1L, 0L, 2L)));
+        assertThrows(RateLimitInfrastructureException.class,
+                () -> limiter().toResult(List.of(1L, 0L, 1L)));
+        assertThrows(RateLimitInfrastructureException.class,
+                () -> limiter().toResult(List.of(1L, 0L, 3L)));
+    }
+
+    /**
+     * allowed 只允许 0/1，其他取值说明脚本已偏离协议。
+     */
+    @Test
+    void rejectsIllegalAllowedFlag() {
+
+        assertThrows(RateLimitInfrastructureException.class,
+                () -> limiter().toResult(List.of(2L, 0L, 0L)));
     }
 }

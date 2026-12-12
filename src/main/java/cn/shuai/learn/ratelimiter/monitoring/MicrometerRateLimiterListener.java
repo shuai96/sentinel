@@ -31,6 +31,20 @@ public class MicrometerRateLimiterListener implements RateLimiterListener {
 
     static final String ERRORS_TOTAL = "rate_limiter_errors_total";
 
+    /**
+     * {@code degradation_error} 的固定取值集合：只允许这 5 个值，
+     * 不会随宿主依赖变化产生新标签。
+     */
+    static final String DEGRADATION_NONE = "none";
+
+    static final String DEGRADATION_CONNECTION = "connection";
+
+    static final String DEGRADATION_TIMEOUT = "timeout";
+
+    static final String DEGRADATION_PROTOCOL = "protocol";
+
+    static final String DEGRADATION_OTHER = "other";
+
     private final MeterRegistry meterRegistry;
 
     private final ConcurrentMap<ResultTags, Counter> requestCounters = new ConcurrentHashMap<>();
@@ -55,7 +69,7 @@ public class MicrometerRateLimiterListener implements RateLimiterListener {
                 result,
                 Boolean.toString(event.isDegraded()),
                 reason == null ? "none" : reason.name(),
-                event.getDegradationErrorType() == null ? "none" : event.getDegradationErrorType()
+                classifyDegradation(event.getDegradationErrorType())
         );
         requestCounters.computeIfAbsent(tags, t -> meterRegistry.counter(
                 REQUESTS_TOTAL,
@@ -113,6 +127,39 @@ public class MicrometerRateLimiterListener implements RateLimiterListener {
             return "null_pointer";
         }
         return "other";
+    }
+
+    /**
+     * 把降级异常类型收敛到固定几类。
+     * <p>
+     * 降级类型原先直接取 {@code cause.getClass().getSimpleName()}，一旦宿主引入自定义
+     * 数据访问异常或 Redis 客户端升级改了类名，{@code degradation_error} 标签就会不断
+     * 产生新取值，指标基数随版本失控。这里按固定分类归一，保留"连接失败 / 超时 /
+     * 协议错位"这三种排查最需要区分的语义。
+     * <p>
+     * 原始的异常类型仍然保留在 {@link RateLimiterEvent#getDegradationErrorType()} 与
+     * {@link cn.shuai.learn.ratelimiter.core.RateLimitResult#getDegradationErrorType()} 中，
+     * 供业务日志与告警使用，只是不再作为指标标签。
+     */
+    static String classifyDegradation(String rawErrorType) {
+
+        if (rawErrorType == null || rawErrorType.isBlank()) {
+            return DEGRADATION_NONE;
+        }
+
+        // 先判超时：RedisCommandTimeoutException 同时包含 Timeout 与 Connection 语义，
+        // 但排查时"命令超时"与"连不上"是两种完全不同的故障。
+        String name = rawErrorType;
+        if (name.contains("Timeout")) {
+            return DEGRADATION_TIMEOUT;
+        }
+        if (name.contains("Connection")) {
+            return DEGRADATION_CONNECTION;
+        }
+        if (name.contains("Infrastructure") || name.contains("Script") || name.contains("Protocol")) {
+            return DEGRADATION_PROTOCOL;
+        }
+        return DEGRADATION_OTHER;
     }
 
     private void recordDuration(String ruleName, String type, long costNanos) {

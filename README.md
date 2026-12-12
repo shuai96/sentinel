@@ -22,7 +22,8 @@
 - **超限锁定**：触发阈值后可额外锁定一段时间，锁定期间直接拒绝并给出 `retryAfterMillis`。
 - **Redis 原子性**：判断、清理、计数、锁定、记录全部在单个 Lua 脚本内完成，无竞态。
 - **故障降级**：仅对确认的基础设施故障（连接失败、超时）降级，程序缺陷异常不会被掩盖。
-- **隐私保护的主体摘要**：Redis Key 用 HMAC-SHA256 摘要，手机号 / IP / 用户 ID 不落库、不入日志。
+- **伪匿名的主体标识**：Redis Key 中不出现手机号 / IP / 用户 ID，只存 HMAC-SHA256 摘要；日志与 `toString()` 也不输出原始主体。
+  摘要本身是稳定的，可用于关联同一主体，属伪匿名而非完全匿名：抗穷举能力取决于密钥强度，密钥一旦泄露，手机号这类小空间主体可被离线枚举。
 - **低基数监控**：Micrometer 计数器 + 耗时 Timer，标签严格限制为低基数字段（不含 userId、手机号、IP）。
 - **规则即 Bean**：规则 ID 就是 Spring Bean 名，业务用 `@Resource(name = "规则ID")` 注入。
 
@@ -114,9 +115,12 @@ public class LoginService {
 | 方法 | 说明 |
 | --- | --- |
 | `SubjectKey.user(Long)` | 用户维度 |
-| `SubjectKey.phone(String)` | 手机号，必须是 E.164 格式（如 `+8613800138000`） |
-| `SubjectKey.ip(String)` | 标准化 IPv4 / IPv6 |
+| `SubjectKey.phone(String)` | 手机号，必须是 E.164 格式（如 `+8613800138000`）；只校验格式，不验证号码真实性与归属 |
+| `SubjectKey.ip(String)` | **校验** IPv4 / IPv6 字面量，不做标准化：IPv6 的各种等价写法（`::1` 与 `0:0:0:0:0:0:0:1`、全大写、内嵌 IPv4）会被当成不同主体，需调用方先统一格式 |
 | `SubjectKey.device(String)` | 设备 ID |
+
+> `ip()` 只做「是否是合法地址」的判断：IPv4 走点分十进制严格校验（拒绝前导零、越界数值），IPv6 交给 `InetAddress` 解析（含冒号的字面量不触发 DNS）。
+> 它**不会**把 `2001:DB8:0:0:0:0:0:1` 折叠成 `2001:db8::1`。若同一客户端可能以多种写法上报，应先在网关层做 IP 规范化再传入，否则限流会被同一地址的不同写法绕过。
 
 ### 4. 构建与测试
 
@@ -154,6 +158,10 @@ REDIS 装配测试只验证对象创建，不连接 Redis。
 规则 ID 必须匹配 `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`，且不能与已有 Spring Bean 同名。
 配置在启动阶段完成字段校验、跨字段校验与 Bean 名冲突校验，失败即快速启动失败。
 
+Bean 名校验覆盖三类占用：规则 ID 与已有 Bean / 别名冲突、配置对象的全限定类名被占用、
+以及 Spring Boot 标准命名的配置 Bean（`<prefix>-<全限定类名>`）被占用。三者任一冲突都在启动时直接报错，
+不会留到运行期才暴露成 `NoUniqueBeanDefinitionException`。
+
 ## 设计要点
 
 ### 限流算法
@@ -174,6 +182,38 @@ REDIS 装配测试只验证对象创建，不连接 Redis。
 | `FAIL_CLOSED` | 拒绝并标记 `degraded` | 安全保护优先 |
 | `LOCAL_FALLBACK` | 用本地限流器兜底并标记 `degraded` | 尽力保护，额度与 Redis 不完全一致 |
 
+### 拒绝语义：`retryAfterMillis`
+
+拒绝结果（`RATE_LIMITED` / `REDIS_ERROR`）返回的建议重试时间**最小为 1ms**，不会出现 0：
+
+- 锁定中：返回锁定剩余时长。
+- `lock-size-seconds=0`（不额外锁定）：返回窗口内最早一条请求移出窗口所需的时间。
+- Redis 侧时间是微秒精度，换算成毫秒向上取整后仍可能得到 0；若把 0 透传给调用方，客户端会立即重试并再次被拒，形成无效忙等。
+
+### LOCAL 全量回收的尾延迟
+
+窗口回收借请求线程执行，全量扫描的代价是**由触发该轮扫描的那个请求承担**的：
+
+| 场景 | 单轮扫描成本（估算） | 影响 |
+| --- | --- | --- |
+| 1 万窗口 | 遍历 + 每窗口取锁，约 0.5–2 ms | 可忽略 |
+| 10 万窗口 | 约 5–20 ms | 偶发 P99 抬升 |
+| 100 万窗口 | 约 50–300 ms | 单请求明显卡顿，且会与热点窗口抢锁 |
+
+成本构成：`ConcurrentHashMap` 弱一致遍历 + 每个条目一次 `synchronized(userWindow)` + 一次 `nanoTime()`。
+真正放大的不是遍历，而是**逐窗口取锁**——扫描线程会与正在处理请求的线程争用同一把窗口锁。
+
+当前有三重约束把频率压住了：窗口数 < 128 不扫描、两次扫描间隔 ≥ 60s、CAS 保证同一时刻只有一个线程扫描。
+所以这是一个「低频长尾」问题，而不是持续开销。但在**百万级窗口**（例如按设备或 IP 限流的大流量站点）确实可能出现秒级抖动。
+
+若后续要压这条长尾，三个方向（均未在当前版本实现）：
+
+1. **扫描预算**：每轮只处理固定条目数（如 4096），剩余留给下一轮——需要注意遍历顺序固定会导致后段条目饿死，需配合随机起点或轮转游标。
+2. **分片扫描**：按 Key 哈希分成 N 段，每轮只扫一段，把一次 O(N) 摊成 N 次 O(N/n)。
+3. **换成带容量上限的缓存**（如 Caffeine `expireAfterAccess` + `maximumSize`）：回收交给成熟实现，代价是引入额外依赖，并把「精确控制回收时机」变成「近似」。
+
+评估前的建议：先用真实主体基数压测确认是否真的踩到这条长尾，再决定是否引入上述复杂度。
+
 ### 监控指标
 
 | 指标 | 类型 | 标签 |
@@ -182,7 +222,18 @@ REDIS 装配测试只验证对象创建，不连接 Redis。
 | `rate_limiter_execution_duration` | Timer | `rule`, `type` |
 | `rate_limiter_errors_total` | Counter | `rule`, `type`, `error` |
 
-`degradation_error` 标签记录降级时的基础设施异常类型，便于区分连接失败与超时。
+`degradation_error` 同样不是异常类名，而是收敛后的固定分类。降级类型原先直接取 `cause.getClass().getSimpleName()`，
+宿主升级 Redis 客户端或引入自定义数据访问异常都会带来新类名，标签基数会随依赖变化失控：
+
+| 标签值 | 含义 |
+| --- | --- |
+| `none` | 未降级 |
+| `connection` | 连接失败（`*Connection*`） |
+| `timeout` | 命令/连接超时（`*Timeout*`，优先于 connection 判定） |
+| `protocol` | 脚本协议错位、返回值无法解析 |
+| `other` | 其余未分类的降级原因 |
+
+原始异常类型仍保留在 `RateLimitResult.getDegradationErrorType()` 与 `RateLimiterEvent` 中，供业务日志与告警使用，只是不作为指标标签。
 
 `rate_limiter_errors_total` 的 `error` 标签不是异常类名，而是收敛后的固定分类，避免自定义异常导致指标基数膨胀：
 
@@ -205,8 +256,9 @@ mvn test
 ```
 
 覆盖：窗口边界、锁定与到期、并发精确放行、规则隔离、窗口惰性回收（阈值触发、锁定期保护、回收后重建）、
-规则停用语义、事件分发与异常隔离、三种降级策略、Lua 返回协议解析（4 种结果码 + 异常分支）、
-配置校验、Spring 自动装配与按名注入、监控指标输出与异常分类。
+规则停用语义、Bean 名冲突（规则 ID / 配置对象双重命名）、事件分发与异常隔离、三种降级策略、
+Lua 返回协议解析（4 种结果码 + `allowed` 与结果码双向校验 + 重试时间下限 + 异常分支）、
+配置校验、Spring 自动装配与按名注入、监控指标输出与异常/降级类型分类。
 
 REDIS 模式另有装配测试（不连接真实 Redis）。**真实 Lua 行为尚未验证**：脚本原子性、ZSET 窗口边界、
 Key TTL、Cluster 同 Slot 均需真实 Redis，补齐需引入 Testcontainers 与 Docker 环境。
@@ -227,6 +279,8 @@ Key TTL、Cluster 同 Slot 均需真实 Redis，补齐需引入 Testcontainers �
 - `type` 启动后固定，不支持运行时在 LOCAL / REDIS 间切换（涉及限流状态迁移）。
 - 规则停用是逻辑停用，不物理删除 Spring Bean，需重启才彻底移除。停用后仍持有 Executor 引用的调用方会收到 `RateLimiterRuleDisabledException`。
 - LOCAL 模式下窗口数长期低于 128（`CLEAN_MIN_SIZE`）时不会触发全量回收，属性能与内存的权衡。
+- LOCAL 全量回收由单个请求线程承担，百万级窗口时可能出现几十到几百毫秒的长尾（分析见「LOCAL 全量回收的尾延迟」），当前版本未做扫描预算或分片。
+- 配置对象以全限定类名注册，宿主**不要**再对它开启 `@EnableConfigurationProperties` / `@ConfigurationPropertiesScan`：那会注册出第二个同类型 Bean，导致按类型注入歧义。组件会在启动阶段直接报错，而不是等到注入失败才发现。
 - REDIS 模式下各规则共用一份 HMAC 密钥，密钥不可动态刷新，否则 Redis Key 整体漂移。
 - REDIS 的真实集成测试缺失：当前只覆盖 Lua 返回协议解析与降级装饰器，尚未在真实 Redis 上验证脚本原子性、窗口边界、Key TTL 与 Cluster 同 Slot。补齐需要 Docker 环境（Testcontainers）。
 - `idleTimeoutSeconds` 上限为 365 天（`RateLimiterConstants.MAX_TIME_SECONDS`），超出会在配置校验阶段直接失败；它只受换算上限约束，没有更严格的业务上限。

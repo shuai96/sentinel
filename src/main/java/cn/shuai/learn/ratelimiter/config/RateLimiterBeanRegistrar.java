@@ -39,6 +39,12 @@ public class RateLimiterBeanRegistrar
 
     public static final String CONFIG_PREFIX = "user-rate-limiter";
 
+    /**
+     * 配置对象在容器中的 Bean 名：直接用全限定类名，避免与业务规则 ID 重名
+     * （规则 ID 的正则不允许出现点号）。
+     */
+    public static final String PROPERTIES_BEAN_NAME = RateLimiterProperties.class.getName();
+
     private final RateLimiterPropertiesValidator propertiesValidator = new RateLimiterPropertiesValidator();
 
     private Environment environment;
@@ -63,6 +69,7 @@ public class RateLimiterBeanRegistrar
         validateConstraints(properties);
         propertiesValidator.validate(properties);
         validateBeanNames(properties, registry);
+        validatePropertiesBeanName(registry);
 
         registerPropertiesBean(registry, properties);
         registerRuleBeans(registry, properties);
@@ -125,6 +132,37 @@ public class RateLimiterBeanRegistrar
         }
     }
 
+    /**
+     * 配置对象自身的 Bean 名也必须先检查冲突。
+     * <p>
+     * 本组件以全限定类名注册这一份配置对象，目的是让容器中只存在一份经过校验的实例。
+     * 但如果宿主额外写了 {@code @EnableConfigurationProperties(RateLimiterProperties.class)}
+     * 或 {@code @ConfigurationPropertiesScan}，Spring Boot 会再注册一个标准命名的
+     * 配置 Bean，容器里就会出现两个同类型实例：{@code @Resource} 按名注入还能工作，
+     * 而按类型注入会直接抛 NoUniqueBeanDefinitionException，且两份配置可能不一致
+     * （一份经过本组件校验，一份没有）。
+     * <p>
+     * 这里提前识别两种可能的占用，把运行期的歧义变成启动期的明确报错。
+     */
+    private void validatePropertiesBeanName(BeanDefinitionRegistry registry) {
+
+        /*
+         * Spring Boot 的标准命名规则为 {@code <prefix>-<全限定类名>}，
+         * 对应 @EnableConfigurationProperties / @ConfigurationPropertiesScan 注册的 Bean。
+         */
+        String standardName = CONFIG_PREFIX + "-" + RateLimiterProperties.class.getName();
+
+        for (String beanName : new String[]{PROPERTIES_BEAN_NAME, standardName}) {
+            if (registry.isBeanNameInUse(beanName)) {
+                throw new RateLimiterConfigurationException(
+                        "配置对象 Bean 名已被占用: " + beanName
+                                + "；请移除宿主的 @EnableConfigurationProperties / @ConfigurationPropertiesScan，"
+                                + "限流配置由组件自身绑定并校验"
+                );
+            }
+        }
+    }
+
     private void registerPropertiesBean(BeanDefinitionRegistry registry, RateLimiterProperties properties) {
 
         BeanDefinitionBuilder builder = BeanDefinitionBuilder
@@ -133,7 +171,7 @@ public class RateLimiterBeanRegistrar
         BeanDefinition definition = builder.getBeanDefinition();
         definition.setRole(BeanDefinition.ROLE_INFRASTRUCTURE);
 
-        registry.registerBeanDefinition(RateLimiterProperties.class.getName(), definition);
+        registry.registerBeanDefinition(PROPERTIES_BEAN_NAME, definition);
     }
 
     private void registerRuleBeans(BeanDefinitionRegistry registry, RateLimiterProperties properties) {

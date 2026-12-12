@@ -56,6 +56,14 @@ public class RedisUserRateLimiter implements RateLimiter {
     private static final long RESULT_LOCK_TTL_REPAIRED = 3L;
 
     /**
+     * 建议重试时间的下限，单位：毫秒。
+     * <p>
+     * 拒绝结果返回 0 会让调用方立即重试，在锁定或阈值触发时形成忙等；
+     * 窗口边界处微秒换算毫秒向上取整后仍可能是 0，因此统一兜底为 1ms。
+     */
+    private static final long MIN_RETRY_AFTER_MILLIS = 1L;
+
+    /**
      * 所有判断都在一次脚本执行中完成，避免 EXISTS/ZCARD/ZADD 之间的竞态。
      */
     private static final String LUA = """
@@ -113,12 +121,15 @@ public class RedisUserRateLimiter implements RateLimiter {
                     redis.call('SET', KEYS[2], '1', 'PX', string.format('%.0f', lockMillis))
                     retry = lockMillis
                 else
+                    -- lockSize=0：只能按窗口边界给出建议重试时间。
+                    -- Redis TIME 是微秒精度，换算成毫秒向上取整后仍可能得到 0；
+                    -- 返回 0 会让调用方立即重试，形成无意义的忙等循环，因此下限固定 1ms。
                     local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
                     if oldest[2] then
                         retry = math.ceil((tonumber(oldest[2]) + windowMicros - now) / 1000)
-                        if retry < 0 then
-                            retry = 0
-                        end
+                    end
+                    if retry < 1 then
+                        retry = 1
                     end
                 end
                 return {0, retry, 2}
@@ -133,7 +144,8 @@ public class RedisUserRateLimiter implements RateLimiter {
 
     /**
      * 返回数组：[是否放行, 建议重试毫秒, 结果码]
-     * 结果码：0 放行，1 锁定中，2 达到阈值。
+     * 结果码：0 放行，1 锁定中，2 达到阈值，3 锁定 Key 缺少 TTL 已补写。
+     * {@code allowed} 与结果码必须双向一致，见 {@link #toResult(List)}。
      */
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> ACQUIRE_SCRIPT = new DefaultRedisScript<>(LUA, List.class);
@@ -215,8 +227,12 @@ public class RedisUserRateLimiter implements RateLimiter {
     /**
      * 解析 Lua 脚本返回值 {@code [是否放行, 建议重试毫秒, 结果码]}。
      * <p>
-     * 四个结果码必须严格区分：把协议错位直接当成"普通限流拒绝"会掩盖真实故障，
-     * 因此未知结果码归为基础设施异常，交由降级策略处理。
+     * 两个字段必须双向一致：{@code allowed=1} 只能搭配结果码 0，{@code allowed=0}
+     * 只能搭配结果码 1/2/3。只校验其中一个方向是不够的——脚本被误改后若返回
+     * {@code {1, 0, 2}}（要求拒绝却标记放行），单边校验会静默放行，直接突破限流。
+     * <p>
+     * 未知结果码与矛盾组合一律归为基础设施异常，交由降级策略处理，
+     * 不能当成"普通限流拒绝"掩盖协议错位。
      * <p>
      * 包级可见，便于直接构造返回值验证协议解析，无需真实 Redis。
      */
@@ -238,16 +254,24 @@ public class RedisUserRateLimiter implements RateLimiter {
             throw new RateLimitInfrastructureException("Redis 限流脚本返回值无法解析: " + reply, e);
         }
 
-        long retry = Math.max(0L, retryAfterMillis);
+        if (allowed != 0L && allowed != 1L) {
+            throw new RateLimitInfrastructureException(
+                    "Redis 限流脚本返回非法 allowed 标志: " + allowed, null
+            );
+        }
 
-        if (resultCode == RESULT_ALLOWED) {
-            if (allowed != 1L) {
+        if (allowed == 1L) {
+            // 放行时结果码必须为 0，否则说明脚本与解析侧协议已错位。
+            if (resultCode != RESULT_ALLOWED) {
                 throw new RateLimitInfrastructureException(
-                        "Redis 限流脚本返回矛盾结果：allowed=" + allowed + "，但结果码表示放行", null
+                        "Redis 限流脚本返回矛盾结果：allowed=1，但结果码为 " + resultCode, null
                 );
             }
             return RateLimitResult.allow();
         }
+
+        // 拒绝时重试时间至少 1ms，避免调用方立即重试。
+        long retry = Math.max(MIN_RETRY_AFTER_MILLIS, retryAfterMillis);
 
         if (resultCode == RESULT_LOCKED || resultCode == RESULT_THRESHOLD) {
             return RateLimitResult.reject(RejectReason.RATE_LIMITED, retry);
@@ -257,6 +281,12 @@ public class RedisUserRateLimiter implements RateLimiter {
             // 脚本已经补写 TTL，本次仍按锁定拒绝，同时通过日志暴露异常状态。
             log.warn("检测到锁定 Key 缺少过期时间，已按锁定时长补写，rule={}", ruleName);
             return RateLimitResult.reject(RejectReason.RATE_LIMITED, retry);
+        }
+
+        if (resultCode == RESULT_ALLOWED) {
+            throw new RateLimitInfrastructureException(
+                    "Redis 限流脚本返回矛盾结果：allowed=0，但结果码表示放行", null
+            );
         }
 
         throw new RateLimitInfrastructureException(

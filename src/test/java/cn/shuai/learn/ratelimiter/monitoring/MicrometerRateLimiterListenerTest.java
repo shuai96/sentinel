@@ -43,7 +43,7 @@ class MicrometerRateLimiterListenerTest {
     }
 
     @Test
-    void shouldExposeDegradationErrorAsTag() {
+    void shouldExposeDegradationErrorAsFixedCategory() {
 
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         MicrometerRateLimiterListener listener = new MicrometerRateLimiterListener(registry);
@@ -59,7 +59,65 @@ class MicrometerRateLimiterListenerTest {
                 "result", "allowed",
                 "degraded", "true",
                 "reason", "none",
-                "degradation_error", "RedisConnectionFailureException"
+                "degradation_error", MicrometerRateLimiterListener.DEGRADATION_CONNECTION
+        ).count());
+    }
+
+    /**
+     * 降级类型不能直接使用异常类名做标签：宿主升级 Redis 客户端或自定义数据访问异常
+     * 都会带来新的类名，指标基数随依赖变化失控。
+     */
+    @Test
+    void shouldClassifyDegradationTypesIntoFixedLabels() {
+
+        assertEquals("none", MicrometerRateLimiterListener.classifyDegradation(null));
+        assertEquals("none", MicrometerRateLimiterListener.classifyDegradation("  "));
+        assertEquals("connection", MicrometerRateLimiterListener.classifyDegradation(
+                "RedisConnectionFailureException"));
+        assertEquals("connection", MicrometerRateLimiterListener.classifyDegradation(
+                "io.lettuce.core.RedisConnectionException"));
+        assertEquals("timeout", MicrometerRateLimiterListener.classifyDegradation(
+                "QueryTimeoutException"));
+        assertEquals("timeout", MicrometerRateLimiterListener.classifyDegradation(
+                "RedisCommandTimeoutException"));
+        // 超时同时含 Connection 字样时优先归为 timeout：排查语义是"命令超时"而非"连不上"
+        assertEquals("timeout", MicrometerRateLimiterListener.classifyDegradation(
+                "RedisCommandTimeoutConnectionException"));
+        assertEquals("protocol", MicrometerRateLimiterListener.classifyDegradation(
+                "RateLimitInfrastructureException"));
+        assertEquals("other", MicrometerRateLimiterListener.classifyDegradation(
+                "SomeVendorDataAccessException"));
+    }
+
+    /**
+     * 不同类名但同类故障应落到同一个 Meter，基数不随异常种类增长。
+     */
+    @Test
+    void shouldCollapseDegradationTypesIntoOneMeter() {
+
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        MicrometerRateLimiterListener listener = new MicrometerRateLimiterListener(registry);
+
+        listener.onResult(new RateLimiterEvent(
+                "login-rule", RateLimiterType.REDIS, true, true, null,
+                "RedisConnectionFailureException", 100L));
+        listener.onResult(new RateLimiterEvent(
+                "login-rule", RateLimiterType.REDIS, true, true, null,
+                "LettuceConnectionException", 100L));
+
+        assertEquals(1, registry.getMeters().stream()
+                .map(Meter::getId)
+                .filter(id -> id.getName().equals(MicrometerRateLimiterListener.REQUESTS_TOTAL))
+                .count(), "同一个连接的两种异常类名应共用一个 Counter");
+
+        assertEquals(2.0, registry.counter(
+                MicrometerRateLimiterListener.REQUESTS_TOTAL,
+                "rule", "login-rule",
+                "type", "REDIS",
+                "result", "allowed",
+                "degraded", "true",
+                "reason", "none",
+                "degradation_error", MicrometerRateLimiterListener.DEGRADATION_CONNECTION
         ).count());
     }
 
